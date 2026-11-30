@@ -1,7 +1,5 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
+// Prisma schema for the multi-tenant SaaS application.
+// Database connection is configured in prisma7.config.ts (Prisma 7).
 
 generator client {
   provider = "prisma-client"
@@ -10,4 +8,197 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum BusinessStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+  EXPIRED
+}
+
+model User {
+  /// Must be the same UUID as auth.users.id in Supabase Auth. It is assigned by the auth flow.
+  id          String       @id @db.Uuid
+  email       String       @unique @db.VarChar(320)
+  memberships Membership[]
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+}
+
+model Business {
+  id            String          @id @default(uuid()) @db.Uuid
+  name          String          @db.VarChar(160)
+  slug          String          @unique @db.VarChar(100)
+  timezone      String          @default("UTC") @db.VarChar(64)
+  status        BusinessStatus  @default(ACTIVE)
+  templateId    String?         @db.Uuid
+  template      Template?       @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  memberships   Membership[]
+  theme         BusinessTheme?
+  services      Service[]
+  professionals Professional[]
+  customers     Customer[]
+  appointments  Appointment[]
+  subscriptions Subscription[]
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @db.Timestamptz(3)
+
+  @@index([templateId])
+}
+
+model Membership {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @db.Uuid
+  businessId String         @db.Uuid
+  role       MembershipRole @default(MEMBER)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, businessId])
+  @@index([businessId, role])
+}
+
+model Template {
+  id            String     @id @default(uuid()) @db.Uuid
+  name          String     @db.VarChar(120)
+  version       String     @db.VarChar(40)
+  defaultConfig Json       @db.JsonB
+  isActive      Boolean    @default(true)
+  businesses    Business[]
+  createdAt     DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @db.Timestamptz(3)
+
+  @@unique([name, version])
+  @@index([isActive])
+}
+
+model BusinessTheme {
+  id         String   @id @default(uuid()) @db.Uuid
+  businessId String   @unique @db.Uuid
+  config     Json     @db.JsonB
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model Service {
+  id              String        @id @default(uuid()) @db.Uuid
+  businessId      String        @db.Uuid
+  name            String        @db.VarChar(160)
+  description     String?       @db.Text
+  durationMinutes Int           @db.SmallInt
+  priceMinor      Int
+  currency        String        @db.Char(3)
+  isActive        Boolean       @default(true)
+  business        Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  appointments   Appointment[]
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  // Composite unique key is the target of tenant-scoped appointment foreign keys.
+  @@unique([id, businessId])
+  @@index([businessId, isActive])
+}
+
+model Professional {
+  id          String        @id @default(uuid()) @db.Uuid
+  businessId  String        @db.Uuid
+  name        String        @db.VarChar(160)
+  email       String?       @db.VarChar(320)
+  phone       String?       @db.VarChar(32)
+  isActive    Boolean       @default(true)
+  business    Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@unique([id, businessId])
+  @@index([businessId, isActive])
+}
+
+model Customer {
+  id           String        @id @default(uuid()) @db.Uuid
+  businessId   String        @db.Uuid
+  name         String        @db.VarChar(160)
+  email        String?       @db.VarChar(320)
+  phone        String?       @db.VarChar(32)
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@unique([id, businessId])
+  @@index([businessId, email])
+  @@index([businessId, phone])
+}
+
+model Appointment {
+  id                          String            @id @default(uuid()) @db.Uuid
+  businessId                  String            @db.Uuid
+  customerId                  String            @db.Uuid
+  professionalId              String            @db.Uuid
+  serviceId                   String            @db.Uuid
+  serviceNameSnapshot         String            @db.VarChar(160)
+  servicePriceMinorSnapshot   Int
+  serviceCurrencySnapshot     String            @db.Char(3)
+  serviceDurationMinutesSnapshot Int             @db.SmallInt
+  startsAt                    DateTime          @db.Timestamptz(3)
+  endsAt                      DateTime          @db.Timestamptz(3)
+  status                      AppointmentStatus @default(PENDING)
+  notes                       String?           @db.Text
+  business                    Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer                    Customer          @relation(fields: [customerId, businessId], references: [id, businessId], onDelete: Restrict)
+  professional                Professional      @relation(fields: [professionalId, businessId], references: [id, businessId], onDelete: Restrict)
+  service                     Service           @relation(fields: [serviceId, businessId], references: [id, businessId], onDelete: Restrict)
+  createdAt                   DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt                   DateTime          @updatedAt @db.Timestamptz(3)
+
+  @@index([businessId, startsAt])
+  @@index([customerId, businessId])
+  @@index([professionalId, businessId, startsAt])
+  @@index([serviceId, businessId])
+  @@index([businessId, status, startsAt])
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  businessId             String             @db.Uuid
+  plan                   String             @db.VarChar(80)
+  status                 SubscriptionStatus @default(INCOMPLETE)
+  provider               String             @db.VarChar(40)
+  providerSubscriptionId String?            @db.VarChar(255)
+  currentPeriodStart     DateTime?          @db.Timestamptz(3)
+  currentPeriodEnd       DateTime?          @db.Timestamptz(3)
+  business               Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdAt              DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime           @updatedAt @db.Timestamptz(3)
+
+  @@unique([provider, providerSubscriptionId])
+  @@index([businessId, createdAt])
+  @@index([businessId, status])
 }
